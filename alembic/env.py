@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config.config import DATABASE_URL
 from app.db.base import Base
-from app.models import Thread, User  # noqa: F401 -- register model metadata
+from app.models import Message, Thread, User  # noqa: F401 -- register model metadata
 
 target_metadata = Base.metadata
 

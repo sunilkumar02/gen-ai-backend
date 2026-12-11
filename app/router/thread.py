@@ -1,14 +1,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
-from app.models import Thread, User
+from app.models import Message, Thread
 from app.schema.thread import CreateThread, ReadThread, UpdateThread
+from app.schema.chat import MessageRead
+from app.services.threads import create_thread as create_thread_record, owned_thread, require_user
 
 
 Database = Annotated[AsyncSession, Depends(get_db)]
@@ -37,10 +39,7 @@ async def save_thread(db: AsyncSession, thread: Thread) -> Thread:
 
 @router.post("", response_model=ReadThread, status_code=201)
 async def create_thread(body: CreateThread, db: Database):
-    if await db.get(User, body.user_id) is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    thread = Thread(user_id=body.user_id, title=body.title)
-    db.add(thread)
+    thread = await create_thread_record(db, body.user_id, body.title)
     return await save_thread(db, thread)
 
 
@@ -77,5 +76,18 @@ async def delete_thread(thread_id: UUID, db: Database):
     await db.delete(thread)
     await db.commit()
     return Response(status_code=204)
+
+
+@router.get("/{thread_id}/messages", response_model=list[MessageRead])
+async def list_messages(
+    thread_id: UUID, db: Database,
+    userid: Annotated[UUID, Header()],
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+):
+    await require_user(db, userid)
+    await owned_thread(db, thread_id, userid)
+    query = select(Message).where(Message.thread_id == thread_id).order_by(Message.position).offset(offset).limit(limit)
+    return (await db.scalars(query)).all()
 
 

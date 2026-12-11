@@ -159,7 +159,7 @@ def configure_api(app: FastAPI) -> None:
         allow_origins=CORS_ALLOWED_ORIGINS,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "Accept"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID", "Accept", "userid"],
         expose_headers=["X-Request-ID"],
     )
     app.add_middleware(RequestLoggingMiddleware)

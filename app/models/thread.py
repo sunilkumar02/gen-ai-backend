@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.message import Message
     from app.models.user import User
 
 
@@ -27,3 +28,7 @@ class Thread(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="threads", lazy="raise")
+    messages: Mapped[list["Message"]] = relationship(
+        back_populates="thread", cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True, lazy="raise",
+    )

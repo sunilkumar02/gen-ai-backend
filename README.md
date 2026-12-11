@@ -230,24 +230,95 @@ database foreign key's `ON DELETE CASCADE`. Deleting a thread keeps its user.
 No additional database migration is needed. Thread endpoints are public, like
 the existing user endpoints.
 
-### POST /chat
+### Streaming chat
 
-Request body:
-
-```json
-{
-  "prompt": "Hello, how are you?",
-  "model": "gpt-4"
-}
-```
-
-Response:
+`POST /chat` now accepts a JSON body instead of the old `input` query parameter.
+Send the owning user's UUID in the `userid` header:
 
 ```json
 {
-  "prompt": "Hello, how are you?",
-  "model": "gpt-4",
-  "response": "This is a generated reply from the chatbot backend."
+  "threadId": null,
+  "content": "Explain dependency injection",
+  "model": null,
+  "metadata": {"source": "web"}
 }
 ```
-# Gen-ai-backend
+
+Omit `threadId` (or send null) to create a conversation. For the next message,
+send the `threadId` received in the `start` event. `model` defaults to
+`OPENAI_MODEL` (currently `gpt-6-luna`); `madel` is accepted as an alias. Only the
+existing OpenAI integration is used. `metadata` accepts any JSON value and is
+stored on the user message without being added to the model prompt.
+
+The response is a POST-compatible SSE stream, consumed with `fetch`, rather
+than browser `EventSource`:
+
+| Event | Data |
+| --- | --- |
+| `queued` | Request ID and thread ID while another answer is active |
+| `start` | Thread ID, title, user/assistant message IDs, request ID |
+| `delta` | Assistant message ID and a Markdown `content` fragment |
+| `done` | Thread ID, assistant message ID, generation metadata |
+| `error` | Sanitized code/message, request ID, available thread/message IDs |
+
+For example:
+
+```text
+event: delta
+data: {"messageId":"...","content":"## Explanation\n"}
+
+```
+
+The first request starts title generation and the answer concurrently. A title
+failure, empty title, or 10-second title timeout uses the first 80 normalized
+characters of the prompt. The backend creates the thread through the same
+service as the thread API and then streams the buffered and subsequent answer
+chunks. Responses preserve Markdown, whitespace, and code fences.
+
+Messages are saved with a per-thread position, role, content, model, JSON
+metadata, status, and timestamps. Assistant metadata includes available token
+usage and finish reason. Partial text is checkpointed no more than once per
+second; `done` is emitted only after the completed answer is committed.
+
+Later requests load all stored user messages and completed assistant answers in
+order, followed by the new user prompt once. Failed/interrupted assistant text
+is excluded. History is not silently truncated; context-limit errors arrive as
+`MODEL_CONTEXT_LIMIT` events.
+
+Retrieve stored messages with:
+
+```text
+GET /thread/{thread_id}/messages?offset=0&limit=50
+userid: <user UUID>
+```
+
+The limit is at most 100. This endpoint and `/chat` validate that the thread
+belongs to the supplied user. The `userid` header identifies a user; it is not
+verified authentication and does not introduce JWT or sessions.
+
+Requests for one thread queue in FIFO order within the current single-worker
+backend. Different threads can generate concurrently. Queued requests are tied
+to their open stream; disconnecting before processing cancels the queued turn
+without storing it. After generation starts, disconnects preserve the submitted
+prompt and any received answer as `interrupted`; provider failures use `failed`.
+A disconnect before title creation persists the fallback thread during cleanup.
+Cleanup is bounded to 10 seconds and is best effort if the database is unavailable.
+Deleting a thread or user also deletes its messages through database cascades.
+
+Heartbeat comments are sent every 15 seconds while waiting. Validation and
+configuration errors before streaming use the existing HTTP JSON errors. Once
+streaming begins, failures use SSE `error` events because HTTP status has already
+been sent. Request and stream lifecycle logs exclude prompts, responses, and
+metadata. Multi-worker/distributed queuing is outside this implementation.
+
+See [the frontend streaming example](docs/frontend-streaming.md) for parsing
+POST SSE events and updating a Markdown view. The UI must render Markdown with
+raw HTML disabled; the backend returns Markdown text, not rendered HTML.
+
+Apply migration `0004` before starting the updated backend:
+
+```bash
+docker compose build backend
+docker compose run --rm backend alembic upgrade head
+docker compose up -d backend
+```

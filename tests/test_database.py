@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.base import Base
-from app.models import Thread, User
+from app.models import Message, Thread, User
 
 
 class DatabaseTests(unittest.TestCase):
@@ -37,8 +37,14 @@ class DatabaseTests(unittest.TestCase):
         )
         self.password_migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.password_migration)
+        spec = importlib.util.spec_from_file_location(
+            "message_migration", path.parent / "0004_create_messages.py"
+        )
+        self.message_migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.message_migration)
         self.run_migration(self.migration.upgrade)
         self.run_migration(self.password_migration.upgrade)
+        self.run_migration(self.message_migration.upgrade)
 
     def run_migration(self, operation):
         with self.engine.begin() as connection:
@@ -52,18 +58,22 @@ class DatabaseTests(unittest.TestCase):
             )
             self.assertEqual(differences, [])
 
+        self.run_migration(self.message_migration.downgrade)
         self.run_migration(self.password_migration.downgrade)
         self.run_migration(self.migration.downgrade)
         self.assertEqual(inspect(self.engine).get_table_names(), [])
         self.run_migration(self.migration.upgrade)
         self.run_migration(self.password_migration.upgrade)
+        self.run_migration(self.message_migration.upgrade)
         self.assertEqual(
-            set(inspect(self.engine).get_table_names()), {"users", "threads"}
+            set(inspect(self.engine).get_table_names()), {"users", "threads", "messages"}
         )
 
     def test_round_trip_defaults_relationships_and_cascade(self):
         with Session(self.engine) as session:
-            user = User(email="user@example.com", threads=[Thread(title="Hello")])
+            user = User(email="user@example.com", threads=[Thread(title="Hello", messages=[
+                Message(position=1, role="user", content="Hello", model="test", status="complete"),
+            ])])
             session.add(user)
             session.commit()
             user_id = user.id
@@ -83,6 +93,7 @@ class DatabaseTests(unittest.TestCase):
             session.execute(delete(User).where(User.id == user_id))
             session.commit()
             self.assertEqual(session.scalars(select(Thread)).all(), [])
+            self.assertEqual(session.scalars(select(Message)).all(), [])
 
     def test_password_migration_preserves_existing_users(self):
         self.run_migration(self.password_migration.downgrade)
